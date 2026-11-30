@@ -55,9 +55,12 @@ public class A2AServerResource_v0_3 {
         return getDelegate().handleNonStreamingRequests(body, httpRequest, securityContext);
     }
 
+    // Both POST methods match a request with Accept: */* (e.g. one sent straight to this path, bypassing
+    // A2AJsonRpcAcceptFilter). A lower qs makes the non-streaming method the deterministic choice instead of
+    // whichever one reflection happens to list first.
     @POST
     @Consumes(MediaType.APPLICATION_JSON)
-    @Produces(MediaType.SERVER_SENT_EVENTS)
+    @Produces(MediaType.SERVER_SENT_EVENTS + ";qs=0.5")
     public void handleStreamingRequests(
             String body,
             @Context HttpServletResponse response,

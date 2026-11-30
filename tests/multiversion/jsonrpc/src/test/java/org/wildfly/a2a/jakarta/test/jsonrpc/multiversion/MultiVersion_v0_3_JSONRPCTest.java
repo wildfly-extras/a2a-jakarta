@@ -1,12 +1,20 @@
 package org.wildfly.a2a.jakarta.test.jsonrpc.multiversion;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.wildfly.a2a.jakarta.test.common.ArchiveUtils.getJarForClass;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.List;
 
 import com.google.api.AnnotationsProto;
 import com.google.common.collect.ImmutableSet;
 import com.google.gson.Gson;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.google.protobuf.InvalidProtocolBufferException;
 import com.google.protobuf.util.JsonFormat;
 import mutiny.zero.ZeroPublisher;
@@ -36,6 +44,7 @@ import org.jboss.arquillian.junit5.container.annotation.ArquillianTest;
 import org.jboss.shrinkwrap.api.ShrinkWrap;
 import org.jboss.shrinkwrap.api.spec.JavaArchive;
 import org.jboss.shrinkwrap.api.spec.WebArchive;
+import org.junit.jupiter.api.Test;
 import org.wildfly.a2a.jakarta.common.AsyncManagedExecutorServiceProducer;
 import org.wildfly.a2a.jakarta.jsonrpc.A2AServerResource;
 import org.wildfly.a2a.jakarta.jsonrpc.compat03.A2AServerResource_v0_3;
@@ -141,6 +150,33 @@ public class MultiVersion_v0_3_JSONRPCTest extends AbstractA2AServerServerTest_v
 
         archive.toString(true);
         return archive;
+    }
+
+    /**
+     * A non-streaming request posted straight to the internal v0.3 resource path bypasses A2AJsonRpcAcceptFilter,
+     * so it keeps a wildcard {@code Accept} header and matches both the streaming and the non-streaming resource method.
+     * It must still be handled by the non-streaming method rather than by whichever one RESTEasy happens to pick.
+     * <p>
+     * Without the fix this test fails only on JVM starts where reflection happens to list the streaming method first,
+     * so a passing run alone does not prove the fix; repeated runs (e.g. in CI) catch a regression.
+     */
+    @Test
+    public void testNonStreamingRequestToInternalPathWithWildcardAccept() throws Exception {
+        String body = "{\"jsonrpc\":\"2.0\",\"id\":\"wildcard-accept-1\",\"method\":\"tasks/get\","
+                + "\"params\":{\"id\":\"non-existent-task\"}}";
+        HttpRequest request = HttpRequest.newBuilder(URI.create(getTransportUrl() + "/a2a_jsonrpc_v0.3"))
+                .header("Content-Type", "application/json")
+                .header("Accept", "*/*")
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .build();
+        HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+
+        assertEquals(200, response.statusCode());
+        assertTrue(response.headers().firstValue("Content-Type").orElse("").startsWith("application/json"),
+                "Expected a JSON response but got: " + response.headers().firstValue("Content-Type").orElse(null));
+        JsonObject json = JsonParser.parseString(response.body()).getAsJsonObject();
+        assertEquals("wildcard-accept-1", json.get("id").getAsString());
+        assertEquals(-32001, json.getAsJsonObject("error").get("code").getAsInt(), response.body());
     }
 
 }
